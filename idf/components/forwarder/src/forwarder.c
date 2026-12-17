@@ -28,6 +28,36 @@ typedef struct {
 
 static QueueHandle_t s_queue;
 
+/* 最后一条短信状态：on_sms_complete 在 at_reader 上下文写入，
+ * display 等任务读取，用临界区保护这组小字段。 */
+static forwarder_last_sms_t s_last_sms;
+static char s_last_day[9]; /* "YY/MM/DD"，今日计数的日期基准 */
+static portMUX_TYPE s_last_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void last_sms_record(const char *sender, const char *timestamp)
+{
+    portENTER_CRITICAL(&s_last_mux);
+    s_last_sms.valid = true;
+    snprintf(s_last_sms.sender, sizeof(s_last_sms.sender), "%s", sender);
+    snprintf(s_last_sms.timestamp, sizeof(s_last_sms.timestamp), "%s", timestamp);
+    s_last_sms.total++;
+    /* 今日计数按短信时间戳的日期算，NTP 未同步时也成立 */
+    if (strncmp(s_last_day, timestamp, 8) != 0) {
+        snprintf(s_last_day, sizeof(s_last_day), "%.8s", timestamp);
+        s_last_sms.today = 1;
+    } else {
+        s_last_sms.today++;
+    }
+    portEXIT_CRITICAL(&s_last_mux);
+}
+
+void forwarder_last_sms_info(forwarder_last_sms_t *out)
+{
+    portENTER_CRITICAL(&s_last_mux);
+    *out = s_last_sms;
+    portEXIT_CRITICAL(&s_last_mux);
+}
+
 static void handle_admin_command(const char *sender, const char *text)
 {
     (void)sender;
@@ -145,12 +175,21 @@ static void forwarder_task(void *arg)
 
 static void on_sms_complete(const char *sender, const char *text, const char *timestamp)
 {
+    /* 先记状态再入队：队列满丢弃时，状态屏仍能看到「收到过」 */
+    last_sms_record(sender, timestamp);
     if (!s_queue) {
         return;
     }
     sms_event_t ev = {0};
     snprintf(ev.sender, sizeof(ev.sender), "%s", sender);
     snprintf(ev.timestamp, sizeof(ev.timestamp), "%s", timestamp);
+    /* 曾经的静默截断：正文超过 FWD_TEXT_MAX 时 snprintf 直接砍尾、不留痕迹，
+     * 看起来就像“后面的段丢了”。至少打一行日志区分“转发层截断”与“合并没有收到段”。 */
+    size_t text_len = strlen(text);
+    if (text_len >= sizeof(ev.text)) {
+        log_line("合并正文 %u 字节，超过转发上限 %u，超长部分被截断（不是分段丢失）",
+                 (unsigned)text_len, (unsigned)sizeof(ev.text));
+    }
     snprintf(ev.text, sizeof(ev.text), "%s", text);
     if (xQueueSend(s_queue, &ev, pdMS_TO_TICKS(1000)) != pdTRUE) {
         log_line("转发队列已满，丢弃短信");

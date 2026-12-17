@@ -44,4 +44,13 @@ menu "短信转发器配置"
         help
             连续 3 次失败会主动重连 WiFi，连续 6 次失败会重启设备。
 
+    config DISPLAY_SSD1306_ENABLE
+        bool "启用 SSD1306 OLED 状态屏"
+        default y
+        help
+            128x64 I2C OLED 状态屏（SDA=GPIO6，SCL=GPIO7，地址自动探测
+            0x3C/0x3D），显示 4G/WiFi/最后短信等英文状态。
+            没接屏幕时探测失败只记日志，不影响其他功能；
+            确认不用屏幕可关闭，省一点 Flash 与 RAM。
+
 endmenu

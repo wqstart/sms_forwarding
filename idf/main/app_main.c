@@ -3,6 +3,7 @@
 
 #include "core/config.h"
 #include "core/log.h"
+#include "display/display.h"
 #include "esim/esim.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
@@ -112,6 +113,7 @@ void app_main(void)
              (unsigned)(esp_get_free_heap_size() / 1024));
 
     config_init();
+    display_init(); /* OLED 状态屏：要在 wifi_start 前起，配网模式也要能显示热点名 */
     notify_init();
     forwarder_init();
     sched_init();
